@@ -82,7 +82,9 @@ def extract_from_web(src_id: str, url: str) -> List[Dict[str, str]]:
                 current_lines = []
             current_title = text
         else:
-            if any(skip in text.lower() for skip in ["đặt lịch khám", "xem thêm:", "bài viết liên quan"]):
+            if any(skip in text.lower() for skip in [
+                "đặt lịch khám", "xem thêm:", "bài viết liên quan"
+            ]):
                 continue
             current_lines.append(text)
 

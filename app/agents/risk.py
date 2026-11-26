@@ -26,8 +26,7 @@ MODEL_LABELS = {
 
 
 def risk_node(
-    state: AgentState,
-    preprocessor: Any,
+    state: AgentState, preprocessor: Any,
     models: Mapping[str, Any],
 ) -> Dict[str, Any]:
     started = time.perf_counter()

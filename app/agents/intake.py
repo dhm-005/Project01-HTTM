@@ -113,7 +113,8 @@ def _extract_and_reply_by_llm(
     ) or "chưa có"
 
     prompt = (
-        "1. Trích xuất các chỉ số y tế có trong câu người dùng (nếu là nam hoặc chưa sinh con thì Pregnancies=0, không tự bịa số).\n"
+        "1. Trích xuất các chỉ số y tế có trong câu người dùng"
+        "(nếu là nam hoặc chưa sinh con thì Pregnancies=0, không tự bịa số).\n"
         "2. Viết trường 'reply' bằng 1 câu tiếng Việt tự nhiên (tối đa 40 từ), bắt đầu bằng: "
         f"'Để đánh giá nguy cơ, hệ thống cần thêm {missing_names_vi}' "
         "và xác nhận ngắn gọn các chỉ số đã ghi nhận.\n"
@@ -128,8 +129,10 @@ def _extract_and_reply_by_llm(
                 {
                     "role": "system",
                     "content": (
-                        "Chỉ trả về JSON hợp lệ theo schema. Trường 'reply' viết hoàn toàn bằng tiếng Việt tự nhiên, "
-                        "tuyệt đối không dùng tiếng Anh, không giải thích hay suy nghĩ nội bộ."
+                        "Chỉ trả về JSON hợp lệ theo schema. "
+                        "Trường 'reply' viết hoàn toàn bằng tiếng Việt tự nhiên, "
+                        "tuyệt đối không dùng tiếng Anh, "
+                        "không giải thích hay suy nghĩ nội bộ."
                     ),
                 },
                 {"role": "user", "content": prompt},

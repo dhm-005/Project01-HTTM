@@ -45,9 +45,21 @@ def seed(reset: bool = True):
                 clear_database(session)
 
             # 2. Tạo ràng buộc duy nhất (Unique Constraints)
-            session.run("CREATE CONSTRAINT disease_id IF NOT EXISTS FOR (d:Disease) REQUIRE d.id IS UNIQUE").consume()
-            session.run("CREATE CONSTRAINT chunk_id IF NOT EXISTS FOR (c:GuidelineChunk) REQUIRE c.id IS UNIQUE").consume()
-            session.run("CREATE CONSTRAINT source_id IF NOT EXISTS FOR (s:SourceArticle) REQUIRE s.id IS UNIQUE").consume()
+            session.run(
+                "CREATE CONSTRAINT disease_id " \
+                "IF NOT EXISTS " \
+                "FOR (d:Disease) REQUIRE d.id IS UNIQUE"
+            ).consume()
+            session.run(
+                "CREATE CONSTRAINT chunk_id " \
+                "IF NOT EXISTS " \
+                "FOR (c:GuidelineChunk) REQUIRE c.id IS UNIQUE"
+            ).consume()
+            session.run(
+                "CREATE CONSTRAINT source_id " \
+                "IF NOT EXISTS " \
+                "FOR (s:SourceArticle) REQUIRE s.id IS UNIQUE"
+            ).consume()
 
             # 3. Duyệt từng nguồn và nạp dữ liệu
             for idx, url in enumerate(KB_URL):

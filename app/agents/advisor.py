@@ -103,12 +103,19 @@ def advisor_node(state: AgentState, llm_enabled: bool = True, model_name: str = 
             ev_block = "\n".join([f"- [{e['source']}] ({e['url']}): {e['content']}" for e in state.get("evidence", [])])
             critique_note = f"\nLỖI CẦN SỬA TỪ CRITIC: {critique.get('errors')}" if critique else ""
             prompt = (
-                "Bạn là trợ lý sàng lọc nguy cơ đái tháo đường tiếng Việt (tuyệt đối không dùng từ tiếng Anh như diabetes). "
-                "Lưu ý ý nghĩa chỉ số Pima: Glucose là đường huyết (mg/dL), BloodPressure là huyết áp tâm trương (mmHg, bình thường 60-80 mmHg, >80 là cao nhẹ chứ không phải huyết áp thấp), BMI là chỉ số khối cơ thể.\n"
+                "Bạn là trợ lý sàng lọc nguy cơ đái tháo đường tiếng Việt "
+                "(tuyệt đối không dùng từ tiếng Anh). "
+                "Lưu ý ý nghĩa chỉ số Pima: "
+                "Glucose là đường huyết (mg/dL), BloodPressure là huyết áp tâm trương (mmHg,"
+                "bình thường 60-80 mmHg, >80 là cao nhẹ chứ không phải huyết áp thấp), "
+                "BMI là chỉ số khối cơ thể.\n"
                 "Trả về JSON gồm đúng 2 trường:\n"
-                "- 'danh_gia_nguy_co': Nêu rõ nhóm nguy cơ, xác suất từ kết quả mô hình và các chỉ số nổi bật của người dùng (tối đa 45 từ).\n"
+                "- 'danh_gia_nguy_co': Nêu rõ nhóm nguy cơ, xác suất từ "
+                "kết quả mô hình và các chỉ số nổi bật của người dùng (tối đa 45 từ).\n"
                 "- 'khuyen_nghi': Tổng hợp lời khuyên thực tế (ăn uống, vận động, theo dõi sức khỏe, thăm khám bác sĩ) "
-                "dựa trực tiếp vào Bằng chứng y khoa bên dưới, kèm trích dẫn nguồn trong ngoặc đơn ví dụ (Nguồn: Vinmec) hoặc (Nguồn: Bộ Y tế). "
+                "dựa trực tiếp vào Bằng chứng y khoa bên dưới, "
+                "kèm trích dẫn nguồn trong ngoặc đơn ví dụ "
+                "(Nguồn: Vinmec) hoặc (Nguồn: Bộ Y tế). "
                 "Không tự suy đoán y khoa ngoài bằng chứng (tối đa 75 từ).\n"
                 f"Hồ sơ bệnh nhân: {state.get('patient')}\n"
                 f"Kết quả mô hình dự đoán: {state.get('risk')}\n"
@@ -120,11 +127,13 @@ def advisor_node(state: AgentState, llm_enabled: bool = True, model_name: str = 
                 "properties": {
                     "danh_gia_nguy_co": {
                         "type": "string",
-                        "description": "Tóm tắt mức nguy cơ và xác suất từ mô hình (tối đa 45 từ, tiếng Việt).",
+                        "description": ("Tóm tắt mức nguy cơ và xác suất từ "
+                        "mô hình (tối đa 45 từ, tiếng Việt)."),
                     },
                     "khuyen_nghi": {
                         "type": "string",
-                        "description": "Lời khuyên theo dõi/dinh dưỡng/vận động dựa trên bằng chứng và trích dẫn nguồn (tối đa 65 từ, tiếng Việt).",
+                        "description": ("Lời khuyên theo dõi/dinh dưỡng/vận động dựa "
+                        "trên bằng chứng và trích dẫn nguồn (tối đa 65 từ, tiếng Việt)."),
                     },
                 },
                 "required": ["danh_gia_nguy_co", "khuyen_nghi"],
@@ -137,7 +146,8 @@ def advisor_node(state: AgentState, llm_enabled: bool = True, model_name: str = 
                         "role": "system",
                         "content": (
                             "Chỉ trả về JSON hợp lệ gồm 2 trường 'danh_gia_nguy_co' và 'khuyen_nghi' "
-                            "bằng tiếng Việt thuần túy. Không chẩn đoán bệnh, không tự bịa khuyến nghị ngoài bằng chứng."
+                            "bằng tiếng Việt thuần túy. Không chẩn đoán bệnh, "
+                            "không tự bịa khuyến nghị ngoài bằng chứng."
                         ),
                     },
                     {"role": "user", "content": prompt},
@@ -155,11 +165,15 @@ def advisor_node(state: AgentState, llm_enabled: bool = True, model_name: str = 
                 draft = candidate
                 provider = f"ollama:{model_name}"
             else:
-                logger.warning("Advisor rejected non-user-facing LLM output; using template fallback.")
+                logger.warning(
+                    "Advisor rejected non-user-facing LLM output; " \
+                    "using template fallback.")
                 draft = _template_fallback(state)
                 provider = "template_fallback"
         except Exception:
-            logger.exception("Advisor LLM request failed; using template fallback.")
+            logger.exception(
+                "Advisor LLM request failed; " \
+                "using template fallback.")
             draft = _template_fallback(state)
             provider = "template_fallback"
 
@@ -175,5 +189,8 @@ def advisor_node(state: AgentState, llm_enabled: bool = True, model_name: str = 
         "llm_providers": [provider],
         "llm_calls": 0 if provider == "template_fallback" else 1,
         "trace": ["advisor"],
-        "steps": [{"agent": "Advisor", "status": "ok", "time_ms": round((time.perf_counter()-t0)*1000, 2)}]
+        "steps": [{
+            "agent": "Advisor", "status": "ok", 
+            "time_ms": round((time.perf_counter()-t0)*1000, 2)
+        }]
     }
