@@ -1,0 +1,31 @@
+# --- 1. Multi-Agent & LLM Orchestration ---
+langgraph>=0.2.50
+langchain-core>=0.3.15
+langchain-community>=0.3.5
+langchain-ollama>=0.2.0
+langchain-google-genai>=2.0.4
+pydantic>=2.9.0
+pydantic-settings>=2.6.0
+
+# --- 2. Web API & Streaming (SSE) ---
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+sse-starlette>=2.1.3
+python-multipart>=0.0.12
+
+# --- 3. Machine Learning & Deep Learning (Risk Agent) ---
+numpy>=1.26.4
+pandas>=2.2.2
+scikit-learn>=1.5.1
+tensorflow>=2.16.1
+joblib>=1.4.2
+
+# --- 4. Knowledge Graph & Vector Search (Knowledge Agent) ---
+neo4j>=5.25.0
+ollama>=0.3.3
+
+# --- 5. Data Crawling & Utilities (Vinmec / Long Chau KB) ---
+requests>=2.32.3
+beautifulsoup4>=4.12.3
+python-dotenv>=1.0.1
+pypdf

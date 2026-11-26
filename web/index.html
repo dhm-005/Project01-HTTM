@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pima Diabetes Risk - Hệ Đa Agent Tư Vấn</title>
+  <link rel="stylesheet" href="/static/main.css"/>
+</head>
+<body>
+  <header>
+    <h1>Pima Diabetes Risk - Hệ Đa Agent Tư Vấn Bệnh Tiểu Đường (PTIT)</h1>
+    <div>
+      <select id="modelSelect">
+        <option value="decision_tree">Mô hình: Decision Tree (Mặc định)</option>
+        <option value="random_forest">Mô hình: Random Forest</option>
+        <option value="logistic_regression">Mô hình: Logistic Regression</option>
+        <option value="knn">Mô hình: KNN</option>
+      </select>
+      <button onclick="document.body.classList.toggle('dark')" style="background:#475569">Sáng / Tối</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <!-- CỘT TRÁI: HỘI THOẠI & BỔ SUNG HỒ SƠ (INTERRUPT) -->
+    <div class="panel">
+      <div class="chat-box" id="chatBox">
+        <div class="msg bot">Xin chào! Nhập tuổi, số lần mang thai, Glucose, huyết áp tâm trương và BMI để sàng lọc nguy cơ. Đây là mô hình Pima, dữ liệu chủ yếu ở phụ nữ; kết quả không thay thế chẩn đoán của bác sĩ.</div>
+      </div>
+
+      <div id="interruptContainer" class="interrupt-box hidden">
+        <strong id="interruptMsg">Vui lòng bổ sung các chỉ số còn thiếu:</strong>
+        <div class="interrupt-grid" id="interruptInputs"></div>
+        <button onclick="submitResume()" style="margin-top:10px; width:100%; background:#d97706;">Gửi bổ sung & Tiếp tục</button>
+      </div>
+
+      <div class="input-area">
+        <input type="text" id="questionInput" placeholder="VD: Tôi 52 tuổi, mang thai 4 lần, glucose 168, huyết áp 82, BMI 33.4..." onkeydown="if(event.key==='Enter') sendMessage()" />
+        <button id="sendBtn" onclick="sendMessage()">Gửi</button>
+      </div>
+    </div>
+
+    <!-- CỘT PHẢI: 4 TAB QUAN SÁT HỆ THỐNG -->
+    <div class="panel">
+      <div class="tabs">
+        <button class="tab-btn active" onclick="switchTab('tabTrace', this)">1. Đường đi Agent</button>
+        <button class="tab-btn" onclick="switchTab('tabRisk', this)">2. Nguy cơ & Yếu tố</button>
+        <button class="tab-btn" onclick="switchTab('tabGraph', this)">3. Đồ thị tri thức</button>
+        <button class="tab-btn" onclick="switchTab('tabEvidence', this)">4. Bằng chứng</button>
+      </div>
+
+      <div id="tabTrace" class="tab-content">
+        <p style="color:var(--muted)">Luồng điều phối thời gian thực của Supervisor và các Agent sẽ hiển thị tại đây.</p>
+        <div id="traceBadges"></div>
+        <ul id="stepLogs" style="margin-top:12px; padding-left:18px; line-height:1.6;"></ul>
+      </div>
+
+      <div id="tabRisk" class="tab-content hidden">
+        <p style="color:var(--muted)">Chưa có dữ liệu dự đoán từ Risk Agent.</p>
+      </div>
+
+      <div id="tabGraph" class="tab-content hidden">
+        <p style="color:var(--muted)">Chưa có dữ liệu quan hệ Neo4j Knowledge Graph.</p>
+      </div>
+
+      <div id="tabEvidence" class="tab-content hidden">
+        <p style="color:var(--muted)">Chưa có đoạn trích nguồn từ Vinmec / Bộ Y tế.</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
