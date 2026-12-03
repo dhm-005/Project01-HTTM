@@ -37,7 +37,9 @@ def _plan_relations_by_rule(state: AgentState) -> List[str]:
     ):
         relations.append("VAN_DONG_THEO_DOI")
 
-    return list(dict.fromkeys(relations or ["CHUAN_DOAN_CHI_SO"]))
+    if not relations:
+        raise ValueError("No knowledge relation could be selected for this question.")
+    return list(dict.fromkeys(relations))
 
 
 def knowledge_node(state: AgentState, retriever) -> Dict[str, Any]:
@@ -47,49 +49,33 @@ def knowledge_node(state: AgentState, retriever) -> Dict[str, Any]:
 
     active_filter = relations if rounds == 1 else None
     top_k = settings.KNOWLEDGE_TOP_K_ROUND_1 if rounds == 1 else settings.KNOWLEDGE_TOP_K_ROUND_2
-    search_query = state.get("question", "").strip() or "tiểu đường"
+    search_query = state.get("question", "").strip()
+    if not search_query:
+        raise ValueError("Knowledge search query cannot be empty.")
 
-    try:
-        res = retriever.search_with_relation_filter(
-            query=search_query,
-            allowed_relations=active_filter,
-            top_k=top_k,
-        )
-        evidence = res.get("evidence") or []
-        graph_edges = res.get("graph_edges") or []
+    res = retriever.search_with_relation_filter(
+        query=search_query,
+        allowed_relations=active_filter,
+        top_k=top_k,
+    )
+    evidence = res["evidence"]
+    graph_edges = res["graph_edges"]
 
-        return {
-            "evidence": evidence,
-            "knowledge_strategy": {
-                "allowed_relations": active_filter or [],
-                "graph_edges": graph_edges,
-                "round": rounds,
-            },
-            "retrieval_rounds": rounds,
-            "needs_more_evidence": rounds == 1 and len(evidence) >= top_k,
-            "trace": ["knowledge"],
-            "steps": [
-                {
-                    "agent": "Knowledge",
-                    "status": "ok" if evidence else "empty",
-                    "time_ms": round((time.perf_counter() - t0) * 1000, 2),
-                }
-            ],
-        }
-    except Exception as exc:
-        return {
-            "evidence": [],
-            "knowledge_strategy": {"allowed_relations": [], "graph_edges": []},
-            "retrieval_rounds": rounds,
-            "retrieval_failed": True,
-            "needs_more_evidence": False,
-            "errors": [f"Knowledge retrieval fallback: {exc}"],
-            "trace": ["knowledge"],
-            "steps": [
-                {
-                    "agent": "Knowledge",
-                    "status": "fallback",
-                    "time_ms": round((time.perf_counter() - t0) * 1000, 2),
-                }
-            ],
-        }
+    return {
+        "evidence": evidence,
+        "knowledge_strategy": {
+            "allowed_relations": active_filter or [],
+            "graph_edges": graph_edges,
+            "round": rounds,
+        },
+        "retrieval_rounds": rounds,
+        "needs_more_evidence": rounds == 1 and len(evidence) >= top_k,
+        "trace": ["knowledge"],
+        "steps": [
+            {
+                "agent": "Knowledge",
+                "status": "ok" if evidence else "empty",
+                "time_ms": round((time.perf_counter() - t0) * 1000, 2),
+            }
+        ],
+    }

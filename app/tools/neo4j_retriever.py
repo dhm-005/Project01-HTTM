@@ -25,13 +25,19 @@ class Neo4jKnowledgeRetriever:
     ) -> Dict[str, Any]:
         normalized_relations = None
         if allowed_relations:
-            mapped = set()
-            for r in allowed_relations:
-                if r in ("CHUAN_DOAN_CHI_SO", "CANH_BAO_CAP_CUU"):
-                    mapped.add("CHUAN_DOAN_CHI_SO")
-                else:
-                    mapped.add("LOI_KHUYEN")
-            normalized_relations = list(mapped)
+            relation_map = {
+                "CHUAN_DOAN_CHI_SO": "CHUAN_DOAN_CHI_SO",
+                "CANH_BAO_CAP_CUU": "CHUAN_DOAN_CHI_SO",
+                "DINH_DUONG_KIENG_CU": "LOI_KHUYEN",
+                "VAN_DONG_THEO_DOI": "LOI_KHUYEN",
+                "LOI_KHUYEN": "LOI_KHUYEN",
+            }
+            unknown_relations = set(allowed_relations) - relation_map.keys()
+            if unknown_relations:
+                raise ValueError(f"Unknown knowledge relations: {sorted(unknown_relations)}")
+            normalized_relations = list({
+                relation_map[relation] for relation in allowed_relations
+            })
 
         stop_words = {
             "của", "cho", "có", "gì", "là", "mình", "như", "nào", "theo",
@@ -42,24 +48,26 @@ class Neo4jKnowledgeRetriever:
             word for word in re.findall(r"[\w]+", query.casefold())
             if len(word) > 1 and not word.isdigit() and word not in stop_words
         ))
+        if not terms:
+            raise ValueError("Knowledge query contains no searchable terms.")
 
         cypher = """
         MATCH (d:Disease)-[rel]->(chunk:GuidelineChunk)
         WHERE $relations IS NULL OR type(rel) IN $relations
         OPTIONAL MATCH (chunk)-[]->(src)
         WITH d, rel, chunk, src,
-             [term IN $terms
-              WHERE toLower(coalesce(chunk.text, chunk.content, '')) CONTAINS term
-                 OR toLower(coalesce(chunk.title, '')) CONTAINS term] AS matched_terms
+            [term IN $terms
+            WHERE toLower(coalesce(chunk.text, '')) CONTAINS term
+                OR toLower(coalesce(chunk.title, '')) CONTAINS term] AS matched_terms
         WHERE size($terms) = 0 OR size(matched_terms) > 0
         RETURN coalesce(chunk.id, elementId(chunk)) AS chunk_id,
-               coalesce(chunk.title, '') AS title,
-               coalesce(chunk.text, chunk.content, '') AS content,
-               type(rel) AS relation,
-               coalesce(d.name, 'Đái tháo đường') AS disease,
-               coalesce(src.publisher, src.source, 'Bộ Y tế / Vinmec') AS source,
-               coalesce(src.url, '') AS url,
-               CASE WHEN size($terms) = 0 THEN 0.5
+            coalesce(chunk.title, '') AS title,
+            coalesce(chunk.text, '') AS content,
+            type(rel) AS relation,
+            coalesce(d.name, 'Đái tháo đường') AS disease,
+            coalesce(src.publisher, 'Bộ Y tế / Vinmec') AS source,
+            coalesce(src.url, '') AS url,
+            CASE WHEN size($terms) = 0 THEN 0.5
                     ELSE toFloat(size(matched_terms)) / size($terms) END AS score
         ORDER BY size(matched_terms) DESC, score DESC
         LIMIT $top_k
@@ -71,22 +79,6 @@ class Neo4jKnowledgeRetriever:
                 relations=normalized_relations,
                 top_k=top_k,
             ).data()
-
-            if not records:
-                fallback_cypher = """
-                MATCH (d:Disease)-[rel:LOI_KHUYEN]->(chunk:GuidelineChunk)
-                OPTIONAL MATCH (chunk)-[]->(src)
-                RETURN coalesce(chunk.id, elementId(chunk)) AS chunk_id,
-                       coalesce(chunk.title, '') AS title,
-                       coalesce(chunk.text, '') AS content,
-                       type(rel) AS relation,
-                       coalesce(d.name, 'Đái tháo đường') AS disease,
-                       coalesce(src.publisher, 'Bộ Y tế / Vinmec') AS source,
-                       coalesce(src.url, '') AS url,
-                       0.3 AS score
-                LIMIT $top_k
-                """
-                records = session.run(fallback_cypher, top_k=top_k).data()
 
         graph_edges = [
             {

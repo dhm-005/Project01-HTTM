@@ -14,11 +14,8 @@ function generateUUID() {
 }
 
 function loadSessions() {
-    try {
-        sessions = JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
-    } catch {
-        sessions = [];
-    }
+    const storedSessions = localStorage.getItem(STORAGE_KEY);
+    sessions = storedSessions === null ? [] : JSON.parse(storedSessions);
     if (sessions.length === 0) {
         createNewSession(false);
     } else {
@@ -200,7 +197,11 @@ async function sendMessage(resumeData = null) {
                 } else if (evt.event === 'done') {
                     const st = evt.state || {};
                     const res = evt.result || {};
-                    const reply = res.answer || st.final_answer || st.advice_draft || 'Đã hoàn tất xử lý.';
+                    const reply = res.answer || st.final_answer || st.advice_draft;
+                    if (!reply) {
+                        appendMsg('Lỗi hệ thống: máy chủ hoàn tất nhưng không trả lời.', 'bot');
+                        continue;
+                    }
                     const citations = st.citations || res.citations || [];
                     appendMsg(reply, 'bot', citations);
 

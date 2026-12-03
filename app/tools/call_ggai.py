@@ -5,7 +5,10 @@ from pydantic import BaseModel
 from app.core.agent_state import AgentState
 from app.config import settings
 
-client = genai.Client(api_key=settings.GEMINI_API_KEY)
+def _client() -> genai.Client:
+    if not settings.GEMINI_API_KEY:
+        raise RuntimeError("GEMINI_API_KEY is not configured.")
+    return genai.Client(api_key=settings.GEMINI_API_KEY)
 
 
 class ExtractedIndicators(BaseModel):
@@ -41,7 +44,6 @@ class AdvisorOutput(BaseModel):
 
 def build_intake_prompt(
     question: str,
-    required_fields: list,
     optional_fields: list,
     state: AgentState,
     missing_fields: Optional[List[str]] = None,
@@ -83,7 +85,6 @@ def build_intake_prompt(
 
 def call_intake_llm(
     question: str,
-    required_fields: list,
     optional_fields: list,
     state: AgentState,
     missing_fields: Optional[List[str]] = None,
@@ -92,23 +93,27 @@ def call_intake_llm(
 ) -> IntakeOutput:
     prompt = build_intake_prompt(
         question=question,
-        required_fields=required_fields,
         optional_fields=optional_fields,
         state=state,
         missing_fields=missing_fields,
         invalid_details=invalid_details,
     )
-    response = client.models.generate_content(
-        model=model_name,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=IntakeOutput,
-            temperature=0.1,
-        ),
-    )
-    parsed: IntakeOutput = response.parsed
-    parsed.ans_cho_user = (parsed.ans_cho_user or "").replace("\\n", "\n").strip()
+    with _client() as client:
+        response = client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=IntakeOutput,
+                temperature=0.1,
+            ),
+        )
+    if not isinstance(response.parsed, IntakeOutput):
+        raise RuntimeError("Intake LLM returned no valid structured response.")
+    parsed = response.parsed
+    parsed.ans_cho_user = parsed.ans_cho_user.replace("\\n", "\n").strip()
+    if not parsed.ans_cho_user:
+        raise RuntimeError("Intake LLM returned an empty answer.")
     return parsed
 
 
@@ -159,15 +164,20 @@ def call_advisor_llm(
     model_name: str = settings.GEMINI_MODEL,
 ) -> AdvisorOutput:
     prompt = build_advisor_prompt(question, state)
-    response = client.models.generate_content(
-        model=model_name,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=AdvisorOutput,
-            temperature=0.2,
-        ),
-    )
-    parsed: AdvisorOutput = response.parsed
-    parsed.ans_cho_user = (parsed.ans_cho_user or "").replace("\\n", "\n").strip()
+    with _client() as client:
+        response = client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=AdvisorOutput,
+                temperature=0.2,
+            ),
+        )
+    if not isinstance(response.parsed, AdvisorOutput):
+        raise RuntimeError("Advisor LLM returned no valid structured response.")
+    parsed = response.parsed
+    parsed.ans_cho_user = parsed.ans_cho_user.replace("\\n", "\n").strip()
+    if not parsed.ans_cho_user:
+        raise RuntimeError("Advisor LLM returned an empty answer.")
     return parsed

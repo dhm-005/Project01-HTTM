@@ -23,7 +23,6 @@ class AgentState(TypedDict, total=False):
     knowledge_strategy: Dict[str, Any]                         # Chiến lược lọc quan hệ, top_k và graph_edges
     retrieval_rounds: int                                      # Số vòng đã truy vấn Neo4j (tối đa 2 vòng)
     retrieval_confidence: float                                # Điểm khớp cao nhất của bằng chứng tìm được
-    retrieval_failed: bool                                     # Cờ báo lỗi kết nối hoặc truy vấn Neo4j
     needs_more_evidence: bool                                  # Cờ yêu cầu mở rộng truy vấn vòng 2
 
     # 5. Soạn thảo & Kiểm duyệt phản biện (Advisor & Critic)
@@ -41,7 +40,6 @@ class AgentState(TypedDict, total=False):
     llm_provider: str                                          # Provider/model dùng ở bước gần nhất
     llm_providers: Annotated[List[str], operator.add]          # Danh sách các provider đã gọi qua các node
     llm_calls: Annotated[int, operator.add]                    # Tổng số lần gọi LLM trong cả luồng
-    errors: Annotated[List[str], operator.add]                 # Danh sách lỗi fallback phát sinh (nếu có)
     trace: Annotated[List[str], operator.add]                  # Lịch sử thứ tự các node đã chạy
     steps: Annotated[List[Dict[str, Any]], operator.add]       # Chi tiết trạng thái & thời gian chạy (time_ms) từng agent
 

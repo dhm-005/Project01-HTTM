@@ -1,4 +1,3 @@
-import logging
 import re
 import time
 import unicodedata
@@ -8,8 +7,6 @@ from langgraph.types import interrupt
 from app.core.agent_state import AgentState
 from app.tools.call_ggai import call_intake_llm
 from app.config import settings
-
-logger = logging.getLogger(__name__)
 
 REQUIRED_FIELDS = ["Pregnancies", "Glucose", "BloodPressure", "BMI", "Age"]
 OPTIONAL_FIELDS = ["SkinThickness", "Insulin", "DiabetesPedigreeFunction"]
@@ -80,18 +77,6 @@ def _extract_by_regex(text: str) -> Tuple[bool, Dict[str, Any]]:
 
     return is_reset, extracted
 
-def _fallback_themes(question: str) -> List[str]:
-    q = question.casefold()
-    themes = []
-    if any(w in q for w in ["ăn", "thực đơn", "dinh dưỡng", "kiêng", "dị ứng", "bữa"]):
-        themes.append("BUA_AN")
-    if any(w in q for w in ["tập", "vận động", "thể dục", "đi bộ"]):
-        themes.append("VAN_DONG")
-    if any(w in q for w in ["khám", "bác sĩ", "xét nghiệm", "theo dõi"]):
-        themes.append("THAM_KHAM")
-    return themes or ["DANH_GIA_NGUY_CO"]
-
-
 def _validate_patient_detailed(patient: Dict[str, Any]) -> Tuple[List[str], List[str]]:
     """Trả về (danh_sach_thieu, danh_sach_loi_nguong)"""
     missing = []
@@ -114,9 +99,7 @@ def _validate_patient_detailed(patient: Dict[str, Any]) -> Tuple[List[str], List
 
 
 def intake_node(
-    state: AgentState,
-    llm_enabled: bool = True,
-    model_name: str = settings.GEMINI_MODEL,
+    state: AgentState, llm_enabled: bool = True, model_name: str = settings.GEMINI_MODEL,
 ) -> Dict[str, Any]:
     t0 = time.perf_counter()
     question = state.get("question", "")
@@ -131,51 +114,50 @@ def intake_node(
     # Kiểm tra sơ bộ trước khi gọi Gemini để truyền trạng thái hiện tại cho LLM
     missing, invalid_details = _validate_patient_detailed(patient)
 
-    # Khởi tạo giá trị mặc định cho các biến cục bộ (tránh UnboundLocalError nếu LLM lỗi hoặc tắt)
-    themes: List[str] = _fallback_themes(question)
+    themes: List[str] = []
     llm_reply: str = ""
     summary: str = state.get("conversation_summary", "")
     used_llm: bool = False
-    provider: str = "regex_only"
+    provider = "reset" if is_reset else f"gemini:{model_name}"
 
-    # 2. Gọi Gemini: phân loại chủ đề + bóc tách các chỉ số diễn đạt tự nhiên + sinh câu trả lời
-    if llm_enabled and not is_reset and question.strip():
-        try:
-            temp_state = {**state, "patient": patient}
-            parsed = call_intake_llm(
-                question=question,
-                required_fields=REQUIRED_FIELDS,
-                optional_fields=OPTIONAL_FIELDS,
-                invalid_details=invalid_details,
-                missing_fields=missing,
-                state=temp_state,
-                model_name=model_name,
-            )
-            used_llm = True
-            provider = f"gemini:{model_name}"
+    if is_reset:
+        themes = ["DANH_GIA_NGUY_CO"]
+    else:
+        if not llm_enabled:
+            raise RuntimeError("Intake LLM is disabled.")
+        if not question.strip():
+            raise ValueError("Intake question cannot be empty.")
 
-            if parsed.chu_de:
-                themes = parsed.chu_de
-            llm_reply = (parsed.ans_cho_user or "").replace("\\n", "\n").strip()
-            summary = (parsed.tom_tat or summary).strip()
+        temp_state: AgentState = {**state, "patient": patient}
+        parsed = call_intake_llm(
+            question=question,
+            optional_fields=OPTIONAL_FIELDS,
+            invalid_details=invalid_details,
+            missing_fields=missing,
+            state=temp_state,
+            model_name=model_name,
+        )
+        if not parsed.chu_de:
+            raise ValueError("Intake LLM returned no topic classification.")
 
-            # Hợp nhất chỉ số mới từ Gemini
-            llm_indicators = parsed.chi_so_moi.model_dump(exclude_none=True)
-            for field, val in llm_indicators.items():
-                if field in FIELD_RANGES and field not in extracted:
-                    norm = _normalize_value(field, float(val))
-                    if norm is not None:
-                        extracted[field] = norm
-                        patient[field] = norm
+        used_llm = True
+        themes = parsed.chu_de
+        llm_reply = parsed.ans_cho_user.replace("\\n", "\n").strip()
+        summary = parsed.tom_tat.strip()
 
-            # QUAN TRỌNG: Chạy lại validate SAU KHI đã hợp nhất chỉ số từ Gemini
-            missing, invalid_details = _validate_patient_detailed(patient)
-        except Exception:
-            logger.exception("Intake Gemini LLM failed; falling back to regex classification.")
+        llm_indicators = parsed.chi_so_moi.model_dump(exclude_none=True)
+        for field, val in llm_indicators.items():
+            if field in FIELD_RANGES and field not in extracted:
+                norm = _normalize_value(field, float(val))
+                if norm is not None:
+                    extracted[field] = norm
+                    patient[field] = norm
+
+        missing, invalid_details = _validate_patient_detailed(patient)
 
     # 3. Chốt chặn an toàn: Nếu Python phát hiện vượt ngưỡng (vd: huyết áp 160) 
     # mà câu trả lời của LLM lỡ khen "đã đủ", ghi đè bằng thông báo lỗi ngưỡng chính xác
-    if invalid_details and ("đủ" in llm_reply.casefold() or not llm_reply):
+    if invalid_details and "đủ" in llm_reply.casefold():
         llm_reply = (
             f"Chỉ số bạn nhập chưa hợp lệ ({'; '.join(invalid_details)}). "
             "Vui lòng kiểm tra và nhập lại đúng giá trị trong khung bên dưới."

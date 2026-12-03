@@ -1,83 +1,123 @@
-import logging
+import json
 import time
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict
 
 from app.core.agent_state import AgentState
 
-logger = logging.getLogger(__name__)
-
 WORKER_NODES = {"intake", "risk", "knowledge", "advisor", "critic"}
+Q_TABLE_PATH = Path("app/rl/q_table.json")
+
+# Ánh xạ hành động từ RL (0..5) sang tên node trong LangGraph
+RL_ACTION_TO_NODE = {
+    0: "intake",
+    1: "risk",
+    2: "knowledge",   # Truy xuất Neo4j chế độ hẹp (narrow)
+    3: "knowledge",   # Truy xuất Neo4j chế độ mở rộng (broad)
+    4: "advisor",
+    5: "end",
+}
+
+
+@lru_cache(maxsize=1)
+def _load_q_table() -> Dict[str, list[float]]:
+    q_table = json.loads(Q_TABLE_PATH.read_text(encoding="utf-8"))
+    if not isinstance(q_table, dict):
+        raise ValueError(f"Invalid Q-table format in {Q_TABLE_PATH}.")
+    return q_table
+
+
+def _encode_state_for_rl(state: AgentState) -> str:
+    """Chuyển AgentState hiện tại thành chuỗi key 6 chiều khớp với SimState."""
+    themes = state.get("theme") or []
+    needs_risk = 1 if "DANH_GIA_NGUY_CO" in themes else 0
+    patient_complete = 1 if state.get("patient_complete") else 0
+    has_risk = 1 if state.get("risk") else 0
+
+    evidence = state.get("evidence") or []
+    if not evidence:
+        evidence_level = 0
+    elif len(evidence) >= 4 and not state.get("needs_more_evidence"):
+        evidence_level = 2
+    else:
+        evidence_level = 1
+
+    retrieval_rounds = min(state.get("retrieval_rounds", 0), 2)
+    critique = state.get("critique") or {}
+    critic_passed = 1 if critique.get("passed") else 0
+
+    return f"{needs_risk}_{patient_complete}_{has_risk}_{evidence_level}_{retrieval_rounds}_{critic_passed}"
+
+
+def _decide_next_node(state: AgentState) -> tuple[str, str]:
+    trace = state.get("trace") or []
+
+    # 1. Chống lặp vô hạn trong cùng 1 lượt hỏi
+    last_intake_idx = max((i for i, node in enumerate(trace) if node == "intake"), default=0)
+    if len(trace) - last_intake_idx >= 15:
+        raise RuntimeError("Workflow exceeded the maximum step count.")
+
+    # 2. Luôn chạy Intake đầu tiên ở mỗi lượt hỏi mới để bóc tách chỉ số & phân loại chủ đề
+    prev_node = trace[-2] if len(trace) >= 2 else None
+    if prev_node not in WORKER_NODES:
+        return "intake", "new_turn_intake"
+
+    themes = state.get("theme") or []
+
+    # 3. Nếu Intake báo thiếu thông tin / đang chờ user bổ sung chỉ số -> dừng lại trả lời user
+    if "KHONG_DU_THONG_TIN" in themes or state.get("awaiting_input"):
+        return "end", "awaiting_user_input"
+    if "DANH_GIA_NGUY_CO" in themes and not state.get("patient_complete"):
+        return "end", "missing_required_fields"
+
+    # 4. Nếu Advisor vừa sinh bản nháp mới và chưa qua Critic -> bắt buộc gửi Critic kiểm duyệt
+    if state.get("advice_draft") and state.get("critique") is None:
+        return "critic", "mandatory_critic_check"
+
+    # 5. Nếu Critic từ chối nhưng đã đạt giới hạn 2 vòng sửa -> dừng để tránh lặp vô hạn
+    critique = state.get("critique")
+    if critique is not None and not critique.get("passed") and state.get("revision_rounds", 0) >= 2:
+        raise RuntimeError("Critic rejected the answer after the maximum revision rounds.")
+
+    # 6. Tra bảng Q-Table (RL Policy) để chọn hành động tối ưu
+    state_key = _encode_state_for_rl(state)
+    q_table = _load_q_table()
+    if state_key not in q_table:
+        raise KeyError(f"Q-table has no action for state {state_key}.")
+    q_values = q_table[state_key]
+    if len(q_values) != len(RL_ACTION_TO_NODE):
+        raise ValueError(f"Q-table state {state_key} has an invalid action count.")
+
+    best_action = max(range(len(q_values)), key=lambda a: q_values[a])
+    chosen_node = RL_ACTION_TO_NODE[best_action]
+
+    if chosen_node == "risk" and not state.get("patient_complete"):
+        raise RuntimeError("Q-table selected Risk before required patient data was complete.")
+    if chosen_node == "intake":
+        raise RuntimeError("Q-table selected Intake more than once in the same turn.")
+    if chosen_node == "knowledge" and state.get("retrieval_rounds", 0) >= 2:
+        raise RuntimeError("Q-table selected Knowledge after the retrieval limit.")
+
+    return chosen_node, f"rl_q_table(state={state_key}, action={best_action})"
 
 
 def supervisor_node(state: AgentState) -> Dict[str, Any]:
     started = time.perf_counter()
+    next_node, policy_source = _decide_next_node(state)
+
     return {
         "trace": ["supervisor"],
         "steps": [
             {
                 "agent": "Supervisor",
-                "status": "routing",
+                "status": f"routing->{next_node} ({policy_source})",
                 "time_ms": round((time.perf_counter() - started) * 1000, 2),
             }
         ],
     }
 
 
-def _decide_next_node(state: AgentState) -> str:
-    trace = state.get("trace") or []
-
-    # 1. Chống lặp vô hạn trong cùng 1 lượt hỏi
-    last_intake_idx = max((i for i, node in enumerate(trace) if node == "intake"), default=0)
-    if len(trace) - last_intake_idx >= 15:
-        return "end"
-
-    # 2. Luôn chạy Intake đầu tiên ở mỗi lượt hỏi mới để bóc tách chỉ số & phân loại chủ đề
-    # (Khi bắt đầu lượt mới, node liền trước 'supervisor' hiện tại không phải là worker node)
-    prev_node = trace[-2] if len(trace) >= 2 else None
-    if prev_node not in WORKER_NODES:
-        return "intake"
-
-    themes = state.get("theme") or []
-
-    # 3. Nếu Intake báo thiếu thông tin / không rõ câu hỏi -> dừng lại trả lời user
-    if "KHONG_DU_THONG_TIN" in themes or state.get("awaiting_input"):
-        return "end"
-
-    # 4. Nhánh có yêu cầu ĐÁNH GIÁ NGUY CƠ -> bắt buộc đủ chỉ số và chạy Risk
-    if "DANH_GIA_NGUY_CO" in themes:
-        if not state.get("patient_complete"):
-            return "end"  # Intake đã soạn câu nhắc bổ sung chỉ số trong final_answer / ans_cho_user
-        if not state.get("risk"):
-            return "risk"
-
-    # 5. Các chủ đề khác (BUA_AN, VAN_DONG, THAM_KHAM) hoặc sau khi đã có Risk -> gọi Knowledge (Neo4j)
-    if not state.get("retrieval_rounds") or state.get("needs_more_evidence"):
-        return "knowledge"
-
-    # 6. Vòng lặp kiểm duyệt Critic <-> Advisor
-    critique = state.get("critique")
-    if critique is not None:
-        if critique.get("passed") or state.get("revision_rounds", 0) >= 2:
-            return "end"
-        return "advisor"
-
-    if state.get("advice_draft"):
-        return "critic"
-
-    return "advisor"
-
-
 def route_after_supervisor(state: AgentState) -> str:
-    next_node = _decide_next_node(state)
-    logger.info(
-        "[ROUTE] -> %-9s | themes=%s | complete=%s | risk=%s | retrieval=%s | draft=%s | critique_passed=%s | rev=%s",
-        next_node.upper(),
-        state.get("theme", []),
-        state.get("patient_complete"),
-        bool(state.get("risk")),
-        state.get("retrieval_rounds", 0),
-        bool(state.get("advice_draft")),
-        state.get("critique", {}).get("passed") if state.get("critique") else None,
-        state.get("revision_rounds", 0),
-    )
+    next_node, _ = _decide_next_node(state)
     return next_node

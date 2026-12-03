@@ -42,7 +42,7 @@ class ChatRequest(BaseModel):
 
 
 def _sse(event: str, **payload: object) -> str:
-    data = json.dumps({"event": event, **payload}, ensure_ascii=False, default=str)
+    data = json.dumps({"event": event, **payload}, ensure_ascii=False)
     return f"data: {data}\n\n"
 
 
