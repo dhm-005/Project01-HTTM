@@ -92,9 +92,14 @@ def chat_stream(request: ChatRequest) -> StreamingResponse:
             for update in graph.stream(graph_input, config, stream_mode="updates"):
                 if not isinstance(update, dict):
                     continue
-                for node in update:
+                for node, node_update in update.items():
                     if node != "__interrupt__":
-                        yield _sse("step", node=node)
+                        step_details = {}
+                        if node == "knowledge" and isinstance(node_update, dict):
+                            strategy = node_update.get("knowledge_strategy") or {}
+                            if strategy.get("round") is not None:
+                                step_details["round"] = strategy["round"]
+                        yield _sse("step", node=node, **step_details)
 
             snapshot = graph.get_state(config)
             interrupts = [

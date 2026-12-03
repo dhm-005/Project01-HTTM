@@ -1,11 +1,6 @@
 import threading
 from app.core.workflow import build_diabetes_graph
 
-DISCLAIMER = (
-    "\n\n---\n*Khuyến cáo miễn trừ trách nhiệm: Thông tin trên được tổng hợp từ mô hình học máy "
-    "và tài liệu y khoa (Vinmec, Bộ Y tế) chỉ mang tính chất tham khảo hỗ trợ, không thay thế "
-    "chẩn đoán hay chỉ định điều trị của bác sĩ chuyên khoa.*"
-)
 
 def format_response(state: dict) -> dict:
     # Ưu tiên final_answer (sau Critic), nếu chưa có thì lấy advice_draft từ Advisor
@@ -25,8 +20,7 @@ def format_response(state: dict) -> dict:
             parts.append("Khuyến nghị tham khảo: " + " ".join(e.get("content", "") for e in ev[:2]))
         body = "\n".join(parts)
 
-    disclaimer = DISCLAIMER
-    full_answer = f"{body}\n\n{disclaimer}" if body else disclaimer
+    full_answer = body if body else "Xin lỗi, hiện tại tôi chưa thể đưa ra khuyến nghị cụ thể. Vui lòng cung cấp thêm thông tin hoặc trao đổi với nhân viên y tế."
 
     return {
         "answer": full_answer,

@@ -9,6 +9,8 @@ NEO4J_USER = settings.NEO4J_USER
 NEO4J_PASSWORD = settings.NEO4J_PASSWORD
 NEO4J_KNOWLEDGE_DATABASE = settings.NEO4J_KNOWLEDGE_DATABASE
 
+KB_URL = settings.KB_URL
+
 
 #   "type":"web",
 #   "src_id": "VINMEC_01",
@@ -17,21 +19,12 @@ NEO4J_KNOWLEDGE_DATABASE = settings.NEO4J_KNOWLEDGE_DATABASE
 #   "publisher": "Bệnh viện Đa khoa Quốc tế Vinmec",
 #   "url": "https://www.vinmec.com/vie/bai-viet/tieu-chuan-chan-doan-tieu-duong-type-1-vi"
 
-KB_URL=[
-    "https://www.vinmec.com/vie/bai-viet/tieu-chuan-chan-doan-tieu-duong-type-1-vi",
-    "https://www.vinmec.com/vie/bai-viet/thuc-don-7-ngay-cho-nguoi-tieu-duong-vi",
-    "https://www.vinmec.com/vie/bai-viet/thap-dinh-duong-cho-nguoi-tieu-duong-vi",
-    "https://daithaoduong.kcb.vn/upload/files/Pathway-T-_-Ngoc_-2017_08_21_-Approved%20(1).pdf",
-    "https://daithaoduong.kcb.vn/dinh-duong-hop-ly-de-phong-benh",
-    "https://www.vinmec.com/vie/bai-viet/dau-hieu-som-bao-hieu-benh-tieu-duong-vi"
-]
-
 def clear_database(session):
     """Xóa sạch toàn bộ node và relationship cũ trong database trước khi seed lại."""
     session.run("MATCH (n) DETACH DELETE n").consume()
     print(f"Đã xóa sạch dữ liệu cũ trong database {NEO4J_KNOWLEDGE_DATABASE}.")
 
-def seed(reset: bool = True):
+def seed(reset: bool = False):
     driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
     relation_map = {
         "chẩn đoán chỉ số": "CHUAN_DOAN_CHI_SO",
@@ -94,4 +87,4 @@ def seed(reset: bool = True):
 
 
 if __name__ == "__main__":
-    seed(reset=True)
+    seed()

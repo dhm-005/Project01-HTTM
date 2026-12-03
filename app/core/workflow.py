@@ -35,14 +35,16 @@ def build_diabetes_graph(llm_enabled: bool = True):
 
     workflow = StateGraph(AgentState)
 
-    # Đăng ký đúng 6 Agent
+    # Đổi sang model Gemini thay vì OLLAMA_CHAT_MODEL
+    gemini_model = getattr(settings, "GEMINI_MODEL", "gemini-2.5-flash")
+
     workflow.add_node("supervisor", supervisor_node)
     workflow.add_node(
         "intake",
         partial(
             intake_node,
             llm_enabled=llm_enabled,
-            model_name=settings.OLLAMA_CHAT_MODEL,
+            model_name=gemini_model,
         ),
     )
     workflow.add_node("risk", partial(risk_node, preprocessor=preprocessor, models=models))
@@ -52,14 +54,13 @@ def build_diabetes_graph(llm_enabled: bool = True):
         partial(
             advisor_node,
             llm_enabled=llm_enabled,
-            model_name=settings.OLLAMA_CHAT_MODEL,
+            model_name=gemini_model,
         ),
     )
     workflow.add_node("critic", critic_node)
 
     workflow.set_entry_point("supervisor")
 
-    # Khi xong việc, Supervisor trỏ thẳng ra END
     workflow.add_conditional_edges(
         "supervisor",
         route_after_supervisor,

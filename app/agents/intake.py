@@ -1,17 +1,18 @@
-import json
 import logging
 import re
 import time
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
-import ollama
 from langgraph.types import interrupt
 from app.core.agent_state import AgentState
+from app.tools.call_ggai import call_intake_llm
+from app.config import settings
 
 logger = logging.getLogger(__name__)
 
 REQUIRED_FIELDS = ["Pregnancies", "Glucose", "BloodPressure", "BMI", "Age"]
+OPTIONAL_FIELDS = ["SkinThickness", "Insulin", "DiabetesPedigreeFunction"]
 
 FIELD_RANGES = {
     "Pregnancies": (0, 17),
@@ -79,139 +80,117 @@ def _extract_by_regex(text: str) -> Tuple[bool, Dict[str, Any]]:
 
     return is_reset, extracted
 
+def _fallback_themes(question: str) -> List[str]:
+    q = question.casefold()
+    themes = []
+    if any(w in q for w in ["ăn", "thực đơn", "dinh dưỡng", "kiêng", "dị ứng", "bữa"]):
+        themes.append("BUA_AN")
+    if any(w in q for w in ["tập", "vận động", "thể dục", "đi bộ"]):
+        themes.append("VAN_DONG")
+    if any(w in q for w in ["khám", "bác sĩ", "xét nghiệm", "theo dõi"]):
+        themes.append("THAM_KHAM")
+    return themes or ["DANH_GIA_NGUY_CO"]
 
-def _extract_and_reply_by_llm(
-    text: str,
-    current_patient: Dict[str, Any],
-    missing_fields: List[str],
-    model_name: str = "qwen3:4b",
-) -> Tuple[Dict[str, Any], str]:
-    """Tầng 2: Trích xuất chỉ số + sinh câu hỏi bổ sung tiếng Việt trong 1 lần gọi LLM."""
-    schema = {
-        "type": "object",
-        "properties": {
-            "Pregnancies": {"type": ["number", "null"]},
-            "Glucose": {"type": ["number", "null"]},
-            "BloodPressure": {"type": ["number", "null"]},
-            "SkinThickness": {"type": ["number", "null"]},
-            "Insulin": {"type": ["number", "null"]},
-            "BMI": {"type": ["number", "null"]},
-            "DiabetesPedigreeFunction": {"type": ["number", "null"]},
-            "Age": {"type": ["number", "null"]},
-            "reply": {"type": "string"},
-        },
-        "required": ["reply"],
-        "additionalProperties": False,
-    }
-    missing_names_vi = ", ".join(
-        FIELD_LABELS_VI[k].split(" (")[0] for k in missing_fields
-    )
-    existing_names_vi = ", ".join(
-        f"{FIELD_LABELS_VI[k].split(' (')[0]}: {v}"
-        for k, v in current_patient.items()
-        if v is not None
-    ) or "chưa có"
 
-    prompt = (
-        "1. Trích xuất các chỉ số y tế có trong câu người dùng"
-        "(nếu là nam hoặc chưa sinh con thì Pregnancies=0, không tự bịa số).\n"
-        "2. Viết trường 'reply' bằng 1 câu tiếng Việt tự nhiên (tối đa 40 từ), bắt đầu bằng: "
-        f"'Để đánh giá nguy cơ, hệ thống cần thêm {missing_names_vi}' "
-        "và xác nhận ngắn gọn các chỉ số đã ghi nhận.\n"
-        f"Chỉ số đã ghi nhận: {existing_names_vi}\n"
-        f"Chỉ số còn thiếu: {missing_names_vi}\n"
-        f"Câu người dùng vừa nhập: {text}"
-    )
-    try:
-        resp = ollama.chat(
-            model=model_name,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Chỉ trả về JSON hợp lệ theo schema. "
-                        "Trường 'reply' viết hoàn toàn bằng tiếng Việt tự nhiên, "
-                        "tuyệt đối không dùng tiếng Anh, "
-                        "không giải thích hay suy nghĩ nội bộ."
-                    ),
-                },
-                {"role": "user", "content": prompt},
-            ],
-            think=False,
-            format=schema,
-            options={"num_predict": 200},
-        )
-        data = json.loads(resp["message"]["content"])
-        extracted: Dict[str, Any] = {}
-        for field in FIELD_RANGES:
-            val = data.get(field)
-            if val is not None:
-                extracted[field] = _normalize_value(field, float(val))
-
-        reply = (data.get("reply") or "").strip()
-        if re.search(r"\b(?:okay|let's|the user|wait|i need to|so,)\b", reply.casefold()):
-            reply = ""
-
-        return extracted, reply
-    except Exception:
-        logger.warning("Intake LLM extraction failed; falling back to regex only.")
-        return {}, ""
-
-def _validate_patient(patient: Dict[str, Any]) -> List[str]:
-    missing_or_invalid = []
+def _validate_patient_detailed(patient: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+    """Trả về (danh_sach_thieu, danh_sach_loi_nguong)"""
+    missing = []
+    invalid_details = []
     for f in REQUIRED_FIELDS:
         val = patient.get(f)
         if val is None or val == "":
-            missing_or_invalid.append(f)
+            missing.append(f)
         else:
             try:
                 num = float(val)
                 lo, hi = FIELD_RANGES[f]
                 if not (lo <= num <= hi):
-                    missing_or_invalid.append(f)
+                    missing.append(f)
+                    invalid_details.append(f"{f}={num} nằm ngoài ngưỡng hợp lệ ({lo}–{hi})")
             except (ValueError, TypeError):
-                missing_or_invalid.append(f)
-    return missing_or_invalid
+                missing.append(f)
+                invalid_details.append(f"{f} không phải là số hợp lệ")
+    return missing, invalid_details
 
 
-def intake_node(state: AgentState, llm_enabled: bool = True, model_name: str = "qwen3:4b") -> Dict[str, Any]:
+def intake_node(
+    state: AgentState,
+    llm_enabled: bool = True,
+    model_name: str = settings.GEMINI_MODEL,
+) -> Dict[str, Any]:
     t0 = time.perf_counter()
     question = state.get("question", "")
     patient = dict(state.get("patient") or {})
 
-    # Bước 1: Chạy Regex trước
+    # 1. Chạy Regex trước để bắt nhanh các số rõ ràng
     is_reset, extracted = _extract_by_regex(question)
-    llm_reply = ""
-
-    # Kiểm tra xem sau Regex đã đủ 5 trường bắt buộc chưa
-    temp_patient = {} if is_reset else dict(patient)
-    temp_patient.update(extracted)
-    still_missing = _validate_patient(temp_patient)
-
-    # Bước 2: Nếu chưa đủ 5 trường -> gọi LLM 1 lần để vừa bóc tách ngữ cảnh tự nhiên vừa lấy câu hỏi bổ sung
-    used_llm = False
-    if llm_enabled and not is_reset and still_missing and question.strip():
-        llm_extracted, llm_reply = _extract_and_reply_by_llm(
-            question, current_patient=temp_patient, missing_fields=still_missing, model_name=model_name
-        )
-        used_llm = True
-        for k, v in llm_extracted.items():
-            if k not in extracted:
-                extracted[k] = v
-
     if is_reset:
         patient = {}
-
     patient.update(extracted)
-    missing = _validate_patient(patient)
 
-    while missing:
+    # Kiểm tra sơ bộ trước khi gọi Gemini để truyền trạng thái hiện tại cho LLM
+    missing, invalid_details = _validate_patient_detailed(patient)
+
+    # Khởi tạo giá trị mặc định cho các biến cục bộ (tránh UnboundLocalError nếu LLM lỗi hoặc tắt)
+    themes: List[str] = _fallback_themes(question)
+    llm_reply: str = ""
+    summary: str = state.get("conversation_summary", "")
+    used_llm: bool = False
+    provider: str = "regex_only"
+
+    # 2. Gọi Gemini: phân loại chủ đề + bóc tách các chỉ số diễn đạt tự nhiên + sinh câu trả lời
+    if llm_enabled and not is_reset and question.strip():
+        try:
+            temp_state = {**state, "patient": patient}
+            parsed = call_intake_llm(
+                question=question,
+                required_fields=REQUIRED_FIELDS,
+                optional_fields=OPTIONAL_FIELDS,
+                invalid_details=invalid_details,
+                missing_fields=missing,
+                state=temp_state,
+                model_name=model_name,
+            )
+            used_llm = True
+            provider = f"gemini:{model_name}"
+
+            if parsed.chu_de:
+                themes = parsed.chu_de
+            llm_reply = (parsed.ans_cho_user or "").replace("\\n", "\n").strip()
+            summary = (parsed.tom_tat or summary).strip()
+
+            # Hợp nhất chỉ số mới từ Gemini
+            llm_indicators = parsed.chi_so_moi.model_dump(exclude_none=True)
+            for field, val in llm_indicators.items():
+                if field in FIELD_RANGES and field not in extracted:
+                    norm = _normalize_value(field, float(val))
+                    if norm is not None:
+                        extracted[field] = norm
+                        patient[field] = norm
+
+            # QUAN TRỌNG: Chạy lại validate SAU KHI đã hợp nhất chỉ số từ Gemini
+            missing, invalid_details = _validate_patient_detailed(patient)
+        except Exception:
+            logger.exception("Intake Gemini LLM failed; falling back to regex classification.")
+
+    # 3. Chốt chặn an toàn: Nếu Python phát hiện vượt ngưỡng (vd: huyết áp 160) 
+    # mà câu trả lời của LLM lỡ khen "đã đủ", ghi đè bằng thông báo lỗi ngưỡng chính xác
+    if invalid_details and ("đủ" in llm_reply.casefold() or not llm_reply):
+        llm_reply = (
+            f"Chỉ số bạn nhập chưa hợp lệ ({'; '.join(invalid_details)}). "
+            "Vui lòng kiểm tra và nhập lại đúng giá trị trong khung bên dưới."
+        )
+
+    needs_risk = "DANH_GIA_NGUY_CO" in themes
+
+    # Chỉ chặn lại yêu cầu nhập đủ 5 chỉ số nếu người dùng đang hỏi ĐÁNH GIÁ NGUY CƠ
+    while needs_risk and missing:
         missing_vi = [FIELD_LABELS_VI[k] for k in missing]
         if is_reset:
             msg = f"Đã xóa hồ sơ cũ. Vui lòng nhập mới: {', '.join(missing_vi)}."
         elif llm_reply:
             msg = llm_reply
-            llm_reply = ""  # Chỉ dùng câu LLM cho lần hỏi đầu tiên; nếu nhập thiếu tiếp thì dùng fallback rõ ràng
+            llm_reply = ""
         else:
             msg = f"Vui lòng bổ sung các chỉ số lâm sàng còn thiếu hoặc chưa hợp lệ: {', '.join(missing_vi)}."
 
@@ -222,7 +201,12 @@ def intake_node(state: AgentState, llm_enabled: bool = True, model_name: str = "
             "field_labels": {k: FIELD_LABELS_VI[k] for k in missing},
             "current_patient": patient,
         })
-        if isinstance(resume_payload, dict):
+        if isinstance(resume_payload, str) or (isinstance(resume_payload, dict) and "raw_text" in resume_payload):
+            raw_text = resume_payload if isinstance(resume_payload, str) else str(resume_payload["raw_text"])
+            _, text_extracted = _extract_by_regex(raw_text)
+            patient.update(text_extracted)
+            extracted.update(text_extracted)
+        elif isinstance(resume_payload, dict):
             for k, v in resume_payload.items():
                 if v is not None and v != "":
                     try:
@@ -231,21 +215,36 @@ def intake_node(state: AgentState, llm_enabled: bool = True, model_name: str = "
                         extracted[k] = norm
                     except (ValueError, TypeError):
                         pass
-        missing = _validate_patient(patient)
+        missing, invalid_details = _validate_patient_detailed(patient)
 
     complete = not missing
+    awaiting = (needs_risk and not complete) or ("KHONG_DU_THONG_TIN" in themes)
+
     return {
         "patient": patient,
+        "theme": themes,
         "extracted_fields": extracted,
         "missing_fields": missing,
+        "invalid_details": invalid_details,
         "patient_complete": complete,
-        "awaiting_input": not complete,
+        "awaiting_input": awaiting,
+        "conversation_summary": summary,
+        "final_answer": llm_reply if awaiting else "",
+        # Reset các biến trạng thái của lượt hỏi cũ
+        "risk": {} if needs_risk else state.get("risk", {}),
+        "retrieval_rounds": 0,
+        "needs_more_evidence": False,
+        "advice_draft": "",
+        "critique": None,
+        "revision_rounds": 0,
+        "llm_provider": provider,
+        "llm_providers": [provider] if used_llm else [],
         "llm_calls": 1 if used_llm else 0,
         "trace": ["intake"],
         "steps": [
             {
                 "agent": "Intake",
-                "status": "ok" if complete else "need_input",
+                "status": "need_input" if awaiting else "ok",
                 "time_ms": round((time.perf_counter() - t0) * 1000, 2),
             }
         ],
