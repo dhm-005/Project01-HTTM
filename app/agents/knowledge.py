@@ -55,17 +55,8 @@ def knowledge_node(state: AgentState, retriever) -> Dict[str, Any]:
             allowed_relations=active_filter,
             top_k=top_k,
         )
-        retrieved_evidence = res.get("evidence") or []
-        evidence = retrieved_evidence
-        if rounds > 1:
-            merged_evidence: Dict[str, Dict[str, Any]] = {}
-            for item in (state.get("evidence") or []) + retrieved_evidence:
-                key = item.get("chunk_id") or f"{item.get('title', '')}|{item.get('content', '')}"
-                merged_evidence.setdefault(key, item)
-            evidence = list(merged_evidence.values())[:top_k]
-
+        evidence = res.get("evidence") or []
         graph_edges = res.get("graph_edges") or []
-        needs_more_evidence = rounds == 1 and len(evidence) >= top_k
 
         return {
             "evidence": evidence,
@@ -73,12 +64,9 @@ def knowledge_node(state: AgentState, retriever) -> Dict[str, Any]:
                 "allowed_relations": active_filter or [],
                 "graph_edges": graph_edges,
                 "round": rounds,
-                "top_k": top_k,
-                "result_count": len(evidence),
             },
             "retrieval_rounds": rounds,
-            "needs_more_evidence": needs_more_evidence,
-            "retrieval_failed": False,
+            "needs_more_evidence": rounds == 1 and len(evidence) >= top_k,
             "trace": ["knowledge"],
             "steps": [
                 {
@@ -89,16 +77,9 @@ def knowledge_node(state: AgentState, retriever) -> Dict[str, Any]:
             ],
         }
     except Exception as exc:
-        evidence = state.get("evidence") or []
-        previous_strategy = state.get("knowledge_strategy") or {}
         return {
-            "evidence": evidence,
-            "knowledge_strategy": {
-                **previous_strategy,
-                "round": rounds,
-                "top_k": top_k,
-                "result_count": len(evidence),
-            },
+            "evidence": [],
+            "knowledge_strategy": {"allowed_relations": [], "graph_edges": []},
             "retrieval_rounds": rounds,
             "retrieval_failed": True,
             "needs_more_evidence": False,

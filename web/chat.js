@@ -1,5 +1,7 @@
 const STORAGE_KEY = 'diabetes_chat_sessions_v1';
-const WELCOME_MSG = 'Xin chào! Hãy nhập tuổi, số lần mang thai, Glucose, huyết áp tâm trương và BMI để sàng lọc nguy cơ, hoặc đặt câu hỏi về chế độ ăn uống, vận động. Kết quả chỉ mang tính tham khảo và không thay thế chẩn đoán của bác sĩ.';
+const WELCOME_MSG = `Xin chào! Tôi có thể hỗ trợ bạn đánh giá nguy cơ tiểu đường qua các chỉ số lâm sàng hoặc tư vấn chế độ dinh dưỡng, vận động và thăm khám dựa trên tài liệu y khoa.
+
+Bạn muốn bắt đầu với nội dung nào?`;
 
 let sessions = [];
 let activeSessionId = null;
@@ -203,15 +205,10 @@ async function sendMessage(resumeData = null) {
                     appendMsg(reply, 'bot', citations);
 
                     renderRiskTab(st.risk);
-                    const evidence = st.evidence || res.evidence || [];
-                    const strategy = st.knowledge_strategy || {};
-                    const session = getActiveSession();
-                    if (session) {
-                        session.evidence = evidence;
-                        session.strategy = strategy;
-                        saveSessions();
-                    }
-                    renderGraphAndEvidence(evidence, strategy);
+                    renderGraphAndEvidence(
+                        st.evidence || res.evidence || [],
+                        st.knowledge_strategy || {}
+                    );
                 } else if (evt.event === 'error') {
                     appendMsg('Lỗi hệ thống: ' + evt.message, 'bot');
                 }
@@ -385,78 +382,31 @@ function renderRiskTab(risk) {
 function renderGraphAndEvidence(evidence, strategy) {
     const evEl = document.getElementById('tabEvidence');
     const grEl = document.getElementById('tabGraph');
-    const items = Array.isArray(evidence) ? evidence : [];
-    const roundLabel = strategy.round ? `Vòng ${strategy.round}` : 'Knowledge';
-    const limitLabel = strategy.top_k ? ` / tối đa ${strategy.top_k}` : '';
-
-    evEl.replaceChildren();
-    const summary = document.createElement('p');
-    summary.textContent = `${roundLabel}: ${items.length}${limitLabel} đoạn bằng chứng.`;
-    evEl.appendChild(summary);
-
-    if (items.length === 0) {
-        const emptyMessage = document.createElement('p');
-        emptyMessage.className = 'muted';
-        emptyMessage.textContent = 'Không tìm thấy đoạn trích bằng chứng phù hợp trong Neo4j.';
-        evEl.appendChild(emptyMessage);
-        grEl.replaceChildren();
-        const graphEmptyMessage = document.createElement('p');
-        graphEmptyMessage.className = 'muted';
-        graphEmptyMessage.textContent = 'Không có bộ ba quan hệ nào được truy xuất.';
-        grEl.appendChild(graphEmptyMessage);
+    if (!evidence || evidence.length === 0) {
+        evEl.innerHTML = '<p style="color:var(--muted)">Không tìm thấy đoạn trích bằng chứng phù hợp trong Neo4j.</p>';
+        grEl.innerHTML = '<p style="color:var(--muted)">Không có bộ ba quan hệ nào được truy xuất.</p>';
         return;
     }
 
-    for (const item of items) {
-        const card = document.createElement('div');
-        card.className = 'ev-card';
-
-        const heading = document.createElement('div');
-        const source = document.createElement('strong');
-        source.textContent = item.source || item.publisher || 'Tài liệu y khoa';
-        heading.appendChild(source);
-        const score = typeof item.score === 'number' ? item.score.toFixed(3) : '0.500';
-        heading.append(` (Độ khớp: ${score})`);
-        card.appendChild(heading);
-
-        const content = document.createElement('p');
-        content.style.margin = '6px 0';
-        content.textContent = item.content || '';
-        card.appendChild(content);
-
-        if (typeof item.url === 'string' && /^https?:\/\//i.test(item.url)) {
-            const link = document.createElement('a');
-            link.href = item.url;
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-            link.className = 'source-link';
-            link.textContent = 'Xem bài viết gốc';
-            card.appendChild(link);
-        }
-        evEl.appendChild(card);
-    }
+    evEl.innerHTML = evidence.map(e => `
+        <div class="ev-card">
+          <div><strong>${e.source || e.publisher || 'Tài liệu y khoa'}</strong> (Độ khớp: ${typeof e.score === 'number' ? e.score.toFixed(3) : '0.500'})</div>
+          <p style="margin:6px 0;">${e.content || ''}</p>
+          ${e.url ? `<a href="${e.url}" target="_blank" style="color:var(--primary)">Xem bài viết gốc</a>` : ''}
+        </div>
+    `).join('');
 
     const edges = (strategy && strategy.graph_edges) || [];
-    grEl.replaceChildren();
     if (edges.length === 0) {
-        const graphEmptyMessage = document.createElement('p');
-        graphEmptyMessage.className = 'muted';
-        graphEmptyMessage.textContent = 'Chưa có bộ ba quan hệ đồ thị cho truy vấn này.';
-        grEl.appendChild(graphEmptyMessage);
+        grEl.innerHTML = '<p style="color:var(--muted)">Chưa có bộ ba quan hệ đồ thị cho truy vấn này.</p>';
         return;
     }
 
-    const graphHeading = document.createElement('h4');
-    graphHeading.textContent = 'Các bộ ba quan hệ truy xuất từ Neo4j:';
-    grEl.appendChild(graphHeading);
-    for (const edge of edges) {
-        const card = document.createElement('div');
-        card.className = 'ev-card';
-        const code = document.createElement('code');
-        code.textContent = `(${edge.from}) —[:${edge.relation}]→ (${edge.to}) —[:TRICH_TU]→ (${edge.source_node})`;
-        card.appendChild(code);
-        grEl.appendChild(card);
-    }
+    grEl.innerHTML = `<h4>Các bộ ba quan hệ truy xuất từ Neo4j:</h4>` + edges.map(ed => `
+        <div class="ev-card">
+          <code>(${ed.from}) —[:${ed.relation}]→ (${ed.to}) —[:TRICH_TU]→ (${ed.source_node})</code>
+        </div>
+    `).join('');
 }
 
 

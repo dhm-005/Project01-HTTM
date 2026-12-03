@@ -1,4 +1,3 @@
-import hashlib
 import re
 import unicodedata
 from io import BytesIO
@@ -16,12 +15,6 @@ def _slugify(text: str) -> str:
     text = "".join(c for c in text.translate(str.maketrans({"đ": "d"})) if unicodedata.category(c) != "Mn")
     text = re.sub(r"[^a-z0-9]+", "_", text).strip("_")
     return text[:40] or "section"
-
-
-def _chunk_id(src_id: str, title: str, chunk_text: str, index: int, chunk_count: int) -> str:
-    digest = hashlib.sha256(chunk_text.encode("utf-8")).hexdigest()[:10]
-    suffix = f"_{index + 1}" if chunk_count > 1 else ""
-    return f"{src_id}__{_slugify(title)}{suffix}_{digest}"
 
 
 def _classify_tag(title: str, content: str) -> str:
@@ -74,10 +67,11 @@ def _build_web_sections(
     results: List[Dict[str, str]] = []
 
     for idx, chunk_text in enumerate(sub_chunks):
+        suffix = f"_{idx + 1}" if len(sub_chunks) > 1 else ""
         results.append({
             "type": "web",
             "src_id": src_id,
-            "chunk_id": _chunk_id(src_id, title, chunk_text, idx, len(sub_chunks)),
+            "chunk_id": f"{src_id}__{base_slug}{suffix}",
             "url": url,
             "title": title,
             "publisher": publisher,
@@ -85,7 +79,6 @@ def _build_web_sections(
             "content": chunk_text,
         })
     return results
-
 
 # ==============================================================================
 # CÁC PARSER CHUYÊN BIỆT THEO TỪNG PUBLISHER
@@ -226,11 +219,13 @@ def extract_from_pdf(src_id: str, url: str) -> List[Dict[str, str]]:
             return
 
         sub_chunks = _chunk_long_text(full_text, max_chars=settings.CHUNK_MAX_CHARS)
+        base_slug = _slugify(title)
         for idx, chunk_text in enumerate(sub_chunks):
+            suffix = f"_{idx + 1}" if len(sub_chunks) > 1 else ""
             sections.append({
                 "type": "pdf",
                 "src_id": src_id,
-                "chunk_id": _chunk_id(src_id, title, chunk_text, idx, len(sub_chunks)),
+                "chunk_id": f"{src_id}__{base_slug}{suffix}",
                 "url": url,
                 "title": title,
                 "publisher": publisher,

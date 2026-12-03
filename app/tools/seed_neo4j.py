@@ -20,9 +20,15 @@ KB_URL = settings.KB_URL
 #   "url": "https://www.vinmec.com/vie/bai-viet/tieu-chuan-chan-doan-tieu-duong-type-1-vi"
 
 def clear_database(session):
-    """Xóa sạch toàn bộ node và relationship cũ trong database trước khi seed lại."""
-    session.run("MATCH (n) DETACH DELETE n").consume()
-    print(f"Đã xóa sạch dữ liệu cũ trong database {NEO4J_KNOWLEDGE_DATABASE}.")
+    """Xóa dữ liệu knowledge graph, giữ nguyên các loại node khác trong database."""
+    session.run(
+        """
+        MATCH (n)
+        WHERE n:Disease OR n:GuidelineChunk OR n:SourceArticle
+        DETACH DELETE n
+        """
+    ).consume()
+    print(f"Đã xóa dữ liệu knowledge graph cũ trong database {NEO4J_KNOWLEDGE_DATABASE}.")
 
 def seed(reset: bool = False):
     driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
