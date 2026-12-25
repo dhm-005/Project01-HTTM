@@ -600,31 +600,6 @@ button:disabled {
     color: var(--primary);
 }
 
-.msg-citations {
-    margin-top: 10px;
-    padding-top: 8px;
-    border-top: 1px dashed var(--border);
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 13px;
-}
-
-.citation-title {
-    font-weight: 600;
-    color: var(--muted);
-    font-size: 12px;
-}
-
-.source-link {
-    color: var(--primary);
-    text-decoration: none;
-    font-weight: 500;
-}
-
-.source-link:hover {
-    text-decoration: underline;
-}
 
 @media (max-width: 900px) {
     .container {

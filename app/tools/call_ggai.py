@@ -58,7 +58,12 @@ def build_intake_prompt(
         Mục đích prompt này là bộ não LLM, không sử dụng dữ liệu y khoa.
 
         Trả về JSON gồm 5 trường:
-        - 'chu_de': Danh sách chủ đề phù hợp trong [DANH_GIA_NGUY_CO, BUA_AN, VAN_DONG, THAM_KHAM] hoặc ["KHONG_DU_THONG_TIN"].
+        - 'chu_de': Danh sách chủ đề phù hợp trong [RESET_HO_SO, DANH_GIA_NGUY_CO, BUA_AN, VAN_DONG, THAM_KHAM] hoặc ["KHONG_DU_THONG_TIN"].
+        * Gắn 'RESET_HO_SO' khi người dùng chủ động yêu cầu xóa hồ sơ hiện tại hoặc bắt đầu lại. Nếu câu hỏi vừa yêu cầu reset vừa hỏi chủ đề khác, phải giữ cả 'RESET_HO_SO' và chủ đề đó (ví dụ: ["RESET_HO_SO", "BUA_AN"]).
+        * Không gắn 'RESET_HO_SO' khi người dùng phủ định, hỏi giả định, hoặc chỉ nhắc tới việc reset mà không yêu cầu thực hiện.
+        * Khi có 'RESET_HO_SO', chỉ trích xuất chỉ số được nêu rõ trong câu hỏi hiện tại; không sao chép chỉ số từ hồ sơ cũ. Giữ nguyên tóm tắt hội thoại để các agent hiểu ngữ cảnh.
+        * Chỉ phân loại chủ đề được hỏi trong câu hỏi mới; không tự giữ lại chủ đề của lượt trước từ tóm tắt.
+        * Nếu chỉ có 'RESET_HO_SO' mà không hỏi chủ đề khác, xác nhận đã làm mới hồ sơ; không yêu cầu chỉ số đánh giá nguy cơ.
         * Chỉ đưa 'DANH_GIA_NGUY_CO' vào khi người dùng yêu cầu tính/đánh giá nguy cơ mắc bệnh hoặc cung cấp các chỉ số lâm sàng (đường huyết, huyết áp, BMI...).
         * Nếu người dùng chỉ hỏi thực đơn, dinh dưỡng, vận động hoặc lịch khám cho người tiền tiểu đường/tiểu đường,
         chỉ gắn 'BUA_AN', 'VAN_DONG' hoặc 'THAM_KHAM', tuyệt đối không gắn 'DANH_GIA_NGUY_CO'.
@@ -136,10 +141,13 @@ def build_advisor_prompt(question: str, state: AgentState) -> str:
         - Bữa 1 (ngày 1): món ăn
         - Bữa 2 (ngày 1): món ăn
         (ngày 1 là hôm nay, ngày 2 là ngày mai nếu người dùng không nêu ngày cụ thể).
-        5. Về trích dẫn nguồn ('trich_dan'): Chỉ trích xuất các nguồn thực sự 
-        được dùng để trả lời từ danh sách 'Bằng chứng y khoa từ Neo4j' bên dưới. 
-        Giữ nguyên văn trường 'url', 'nguon' (publisher/source) và 'tieu_de' (title); 
+        5. Về trích dẫn nguồn ('trich_dan'): Chỉ trích xuất các nguồn thực sự
+        được dùng để trả lời từ danh sách 'Bằng chứng y khoa từ Neo4j' bên dưới.
+        Giữ nguyên văn trường 'url', 'nguon' (publisher/source) và 'tieu_de' (title);
         tuyệt đối không tự bịa URL. Loại bỏ các nguồn trùng lặp cùng URL.
+        Tuyệt đối không ghi tên nguồn, tên cơ quan, hoặc URL trong trường
+        'ans_cho_user'; chỉ tách nguồn sang trường 'trich_dan'.
+        6. Nếu chủ đề có 'RESET_HO_SO', hồ sơ cũ đã được xóa. Không dùng kết quả nguy cơ hay chỉ số cũ; nếu câu hỏi có chủ đề khác thì vẫn trả lời chủ đề đó.
 
         =====
         Hồ sơ hiện tại trong hệ thống: {state.get("patient", {})}

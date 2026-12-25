@@ -38,15 +38,12 @@ def _normalize_value(field: str, raw_val: float) -> Optional[float]:
     return int(val) if field in ["Pregnancies", "Age"] else round(val, 2)
 
 
-def _extract_by_regex(text: str) -> Tuple[bool, Dict[str, Any]]:
-    """Tầng 1: Bắt nhanh lệnh xóa và các chỉ số bằng Regex."""
+def _extract_by_regex(text: str) -> Dict[str, Any]:
+    """Tầng 1: Bắt nhanh các chỉ số rõ ràng bằng Regex."""
     normalized = unicodedata.normalize("NFD", text.casefold())
     normalized = "".join(
         c for c in normalized.translate(str.maketrans({"đ": "d"})) if unicodedata.category(c) != "Mn"
     )
-
-    reset_phrases = ["xoa het", "xoa du lieu", "lam lai tu dau", "nhap lai tu dau", "reset", "huy ho so"]
-    is_reset = any(p in normalized for p in reset_phrases)
 
     extracted: Dict[str, Any] = {}
     patterns = {
@@ -75,7 +72,7 @@ def _extract_by_regex(text: str) -> Tuple[bool, Dict[str, Any]]:
                 extracted[field] = _normalize_value(field, float(m.group(1)))
                 break
 
-    return is_reset, extracted
+    return extracted
 
 def _validate_patient_detailed(patient: Dict[str, Any]) -> Tuple[List[str], List[str]]:
     """Trả về (danh_sach_thieu, danh_sach_loi_nguong)"""
@@ -105,55 +102,53 @@ def intake_node(
     question = state.get("question", "")
     patient = dict(state.get("patient") or {})
 
-    # 1. Chạy Regex trước để bắt nhanh các số rõ ràng
-    is_reset, extracted = _extract_by_regex(question)
-    if is_reset:
-        patient = {}
+    # Regex chỉ trích chỉ số; ý định reset do LLM phân loại để tránh xóa nhầm.
+    extracted = _extract_by_regex(question)
     patient.update(extracted)
 
     # Kiểm tra sơ bộ trước khi gọi Gemini để truyền trạng thái hiện tại cho LLM
     missing, invalid_details = _validate_patient_detailed(patient)
 
-    themes: List[str] = []
-    llm_reply: str = ""
-    summary: str = state.get("conversation_summary", "")
-    used_llm: bool = False
-    provider = "reset" if is_reset else f"gemini:{model_name}"
+    if not llm_enabled:
+        raise RuntimeError("Intake LLM is disabled.")
+    if not question.strip():
+        raise ValueError("Intake question cannot be empty.")
+
+    temp_state: AgentState = {**state, "patient": patient}
+    parsed = call_intake_llm(
+        question=question,
+        optional_fields=OPTIONAL_FIELDS,
+        invalid_details=invalid_details,
+        missing_fields=missing,
+        state=temp_state,
+        model_name=model_name,
+    )
+    if not parsed.chu_de:
+        raise ValueError("Intake LLM returned no topic classification.")
+
+    used_llm = True
+    themes = parsed.chu_de
+    is_reset = "RESET_HO_SO" in themes
+    provider = f"gemini:{model_name}"
+    llm_reply = parsed.ans_cho_user.replace("\\n", "\n").strip()
+    summary = parsed.tom_tat.strip()
 
     if is_reset:
-        themes = ["DANH_GIA_NGUY_CO"]
-    else:
-        if not llm_enabled:
-            raise RuntimeError("Intake LLM is disabled.")
-        if not question.strip():
-            raise ValueError("Intake question cannot be empty.")
+        patient = dict(extracted)
 
-        temp_state: AgentState = {**state, "patient": patient}
-        parsed = call_intake_llm(
-            question=question,
-            optional_fields=OPTIONAL_FIELDS,
-            invalid_details=invalid_details,
-            missing_fields=missing,
-            state=temp_state,
-            model_name=model_name,
-        )
-        if not parsed.chu_de:
-            raise ValueError("Intake LLM returned no topic classification.")
+    llm_indicators = parsed.chi_so_moi.model_dump(exclude_none=True)
+    for field, val in llm_indicators.items():
+        if field in FIELD_RANGES and field not in extracted:
+            norm = _normalize_value(field, float(val))
+            if norm is not None:
+                extracted[field] = norm
+                patient[field] = norm
 
-        used_llm = True
-        themes = parsed.chu_de
-        llm_reply = parsed.ans_cho_user.replace("\\n", "\n").strip()
-        summary = parsed.tom_tat.strip()
+    reset_only = is_reset and not any(
+        theme not in {"RESET_HO_SO", "KHONG_DU_THONG_TIN"} for theme in themes
+    )
 
-        llm_indicators = parsed.chi_so_moi.model_dump(exclude_none=True)
-        for field, val in llm_indicators.items():
-            if field in FIELD_RANGES and field not in extracted:
-                norm = _normalize_value(field, float(val))
-                if norm is not None:
-                    extracted[field] = norm
-                    patient[field] = norm
-
-        missing, invalid_details = _validate_patient_detailed(patient)
+    missing, invalid_details = _validate_patient_detailed(patient)
 
     # 3. Chốt chặn an toàn: Nếu Python phát hiện vượt ngưỡng (vd: huyết áp 160) 
     # mà câu trả lời của LLM lỡ khen "đã đủ", ghi đè bằng thông báo lỗi ngưỡng chính xác
@@ -185,7 +180,7 @@ def intake_node(
         })
         if isinstance(resume_payload, str) or (isinstance(resume_payload, dict) and "raw_text" in resume_payload):
             raw_text = resume_payload if isinstance(resume_payload, str) else str(resume_payload["raw_text"])
-            _, text_extracted = _extract_by_regex(raw_text)
+            text_extracted = _extract_by_regex(raw_text)
             patient.update(text_extracted)
             extracted.update(text_extracted)
         elif isinstance(resume_payload, dict):
@@ -201,19 +196,22 @@ def intake_node(
 
     complete = not missing
     awaiting = (needs_risk and not complete) or ("KHONG_DU_THONG_TIN" in themes)
+    final_answer = llm_reply if awaiting or reset_only else ""
 
     return {
         "patient": patient,
-        "theme": themes,
+        "theme": [] if final_answer else themes,
         "extracted_fields": extracted,
         "missing_fields": missing,
         "invalid_details": invalid_details,
         "patient_complete": complete,
         "awaiting_input": awaiting,
         "conversation_summary": summary,
-        "final_answer": llm_reply if awaiting else "",
+        "final_answer": final_answer,
         # Reset các biến trạng thái của lượt hỏi cũ
-        "risk": {} if needs_risk else state.get("risk", {}),
+        "risk": {} if needs_risk or is_reset else state.get("risk", {}),
+        "evidence": [] if is_reset else state.get("evidence", []),
+        "citations": [] if is_reset else state.get("citations", []),
         "retrieval_rounds": 0,
         "needs_more_evidence": False,
         "advice_draft": "",

@@ -1,6 +1,6 @@
-# Pima Diabetes Risk — Hệ Đa Agent Tư Vấn Sàng Lọc Bệnh Đái Tháo Đường
+# Pima Diabetes Risk — Hệ Đa Agent Tư Vấn Sàng Lọc Bệnh Tiểu Đường
 
-Hệ thống trợ lý ảo thông minh hỗ trợ sàng lọc nguy cơ bệnh đái tháo đường và tư vấn hướng dẫn y khoa dựa trên kiến trúc **Multi-Agent System (MAS)** kết hợp **Học máy (Machine Learning)**, **Đồ thị tri thức (Neo4j Knowledge Graph)** và **Mô hình ngôn ngữ lớn cục bộ (Ollama `qwen3:4b`)**.
+Hệ thống trợ lý ảo hỗ trợ sàng lọc nguy cơ tiểu đường và tư vấn dựa trên kiến trúc **Multi-Agent System (MAS)**, **Học máy**, **Neo4j Knowledge Graph** và **Gemini API** (`google-genai`).
 
 > **Lưu ý y khoa:** Hệ thống sử dụng tập dữ liệu Pima Indians Diabetes (dữ liệu nghiên cứu chủ yếu trên nữ giới), kết quả dự đoán và tư vấn chỉ mang tính chất tham khảo hỗ trợ sàng lọc, không thay thế chẩn đoán hay chỉ định điều trị của bác sĩ chuyên khoa.
 
@@ -8,28 +8,27 @@ Hệ thống trợ lý ảo thông minh hỗ trợ sàng lọc nguy cơ bệnh �
 
 ## 1. Kiến trúc hệ thống (Multi-Agent System)
 
-Hệ thống được điều phối theo mô hình **Supervisor – Worker** trên nền tảng **LangGraph**, giao tiếp thời gian thực với giao diện người dùng thông qua **FastAPI Server-Sent Events (SSE)**.
+Hệ thống được điều phối theo mô hình **Supervisor – Worker** trên nền tảng **LangGraph**, giao tiếp thời gian thực với giao diện người dùng thông qua **FastAPI Server-Sent Events (SSE)**. Intake dùng Gemini để trích xuất chủ đề; Supervisor quyết định worker tiếp theo.
 
 ### Luồng hoạt động của 6 Agent
 
 ```text
-[Người dùng] ──► [Supervisor] ──► [Intake] ──(Thiếu chỉ số)──► [Interrupt Form]
-                      │                                              │
-                      │◄──────────────(Bổ sung hồ sơ)────────────────┘
-                      ├──► [Risk] (Dự đoán xác suất ML)
-                      ├──► [Knowledge] (Truy vấn Neo4j Knowledge Graph)
-                      ├──► [Advisor] (Tổng hợp tư vấn JSON Schema)
-                      └──► [Critic] (Hậu kiểm an toàn & trích dẫn nguồn) ──► [Kết thúc]
+[Người dùng] ──► [Supervisor] ──► [Intake + Gemini]
+                                      ├── Thiếu chỉ số nguy cơ ──► [Interrupt Form]
+                                      ├── Đánh giá nguy cơ đủ dữ liệu ──► [Risk]
+                                      └── Ăn uống / vận động / thăm khám ──► [Knowledge]
+                                                                            │
+                         [Risk] ──► [Knowledge] ──► [Advisor + Gemini] ──► [Critic] ──► [Kết thúc]
 
 ```
 
 | Agent | Vai trò & Nhiệm vụ chính |
 | --- | --- |
-| **Supervisor** | Điều phối luồng thực thi dựa trên trạng thái `AgentState`, quản lý vòng lặp an toàn theo từng lượt hội thoại (`current_turn_steps`). |
-| **Intake** | Trích xuất chỉ số lâm sàng theo cơ chế **Hybrid (Regex + LLM)**: tự động chuẩn hóa đơn vị đường huyết (`mmol/L` $\rightarrow$ `mg/dL`), nhận diện lệnh làm mới hồ sơ, kích hoạt biểu mẫu `interrupt` nếu thiếu 1 trong 5 trường bắt buộc (`Pregnancies`, `Glucose`, `BloodPressure`, `BMI`, `Age`). |
+| **Supervisor** | Luôn chạy Intake đầu lượt; chuyển yêu cầu nguy cơ đủ dữ liệu qua Risk, yêu cầu ăn uống/vận động/thăm khám qua Knowledge, và dừng để hỏi thêm khi thiếu hoặc chưa rõ thông tin. Dùng Q-table cho các bước điều phối tiếp theo. |
+| **Intake** | Dùng regex để bắt chỉ số rõ ràng và Gemini để trích xuất chỉ số/chủ đề; chuẩn hóa glucose (`mmol/L` $\rightarrow$ `mg/dL`). Chủ đề `RESET_HO_SO` có thể đi cùng chủ đề câu hỏi hiện tại. Reset xóa hồ sơ, nguy cơ và bằng chứng cũ nhưng giữ tóm tắt hội thoại; reset đơn lẻ chỉ trả lời xác nhận. Nếu thiếu chỉ số bắt buộc cho đánh giá nguy cơ, kích hoạt `interrupt`. Chủ đề được xóa sau câu trả lời cuối. |
 | **Risk** | Tiền xử lý dữ liệu (điền giá trị thiếu bằng trung vị tập huấn luyện) và dự đoán xác suất mắc bệnh bằng 4 mô hình Scikit-learn: `Decision Tree`, `Random Forest`, `Logistic Regression`, `KNN`. |
 | **Knowledge** | Lập kế hoạch chọn quan hệ đồ thị (`CHUAN_DOAN_CHI_SO`, `LOI_KHUYEN`) và truy vấn các đoạn hướng dẫn y khoa cùng bộ ba quan hệ từ cơ sở dữ liệu đồ thị **Neo4j (`ykhoa`)**. |
-| **Advisor** | Tổng hợp kết quả định lượng từ `Risk` và bằng chứng từ `Knowledge` thành cấu trúc chuẩn 2 phần (`Đánh giá nguy cơ` và `Khuyến nghị`) qua Ollama (`qwen3:4b`) với cơ chế `template_fallback` dự phòng. |
+| **Advisor** | Dùng Gemini tổng hợp hồ sơ, kết quả từ `Risk` (nếu có) và bằng chứng từ `Knowledge` thành câu trả lời theo chủ đề hiện tại. |
 | **Critic** | Kiểm duyệt 2 lớp trước khi xuất bản: bắt buộc cảnh báo khẩn cấp khi đường huyết nguy hiểm (`< 70` hoặc `> 250 mg/dL`) và đối chiếu trích dẫn nguồn từ **Vinmec** hoặc **Cục Quản lý Khám, chữa bệnh - Bộ Y tế**. |
 
 ---
@@ -102,11 +101,8 @@ Cơ sở dữ liệu đồ thị **`ykhoa`** lưu trữ tri thức y khoa đư�
 
 * Python 3.10+
 * Cơ sở dữ liệu **Neo4j** (đã tạo database tên `ykhoa`)
-* **Ollama** đã cài đặt và tải sẵn mô hình `qwen3:4b`:
-```bash
-ollama pull qwen3:4b
-
-```
+* Khóa **Google Gemini API** được cấu hình trong `.env`.
+* Các artifact mô hình có sẵn trong thư mục `models/`, gồm `pima_preprocessor.sav` và bốn file mô hình `.sav`.
 
 
 
@@ -136,20 +132,32 @@ NEO4J_USER=neo4j
 NEO4J_PASSWORD=your_password
 NEO4J_KNOWLEDGE_DATABASE=ykhoa
 
-OLLAMA_CHAT_MODEL=qwen3:4b
+GEMINI_API_KEY=your_google_gemini_api_key
+GEMINI_MODEL=gemini-3.5-flash-lite
 
 ```
 
-### Bước 3: Nạp dữ liệu vào Neo4j Knowledge Graph
+Không commit khóa API vào Git. Ứng dụng gọi Gemini trong các bước Intake và Advisor khi xử lý chat.
 
-Chạy script khởi tạo để xóa dữ liệu cũ, tạo ràng buộc duy nhất và nạp các đoạn tri thức từ Vinmec & Bộ Y tế:
+### Bước 3: Kiểm tra hoặc tạo Q-table cho Supervisor
+
+Q-table hiện đã có tại `app/rl/q_table.json`; **không cần tạo lại mỗi lần chạy ứng dụng**. Nếu file bị thiếu hoặc muốn huấn luyện lại policy mô phỏng, chạy từ thư mục gốc MAS:
 
 ```bash
-python -m app.tools.seed_kb
-
+python -m app.rl.train_q
 ```
 
-### Bước 4: Khởi chạy ứng dụng
+Lệnh này chạy 8.000 episode mô phỏng, ghi đè `app/rl/q_table.json` rồi in thử policy. Không gọi Gemini hay Neo4j.
+
+### Bước 4: Nạp dữ liệu vào Neo4j Knowledge Graph
+
+```bash
+python -m app.tools.seed_neo4j
+```
+
+Lệnh tạo constraint và nạp/cập nhật dữ liệu từ các URL khai báo trong `app/config.py`. Nó **không xóa** graph hiện có khi chạy mặc định. Cần Neo4j đang chạy và máy có thể truy cập các nguồn dữ liệu.
+
+### Bước 5: Khởi chạy ứng dụng
 
 ```bash
 uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload

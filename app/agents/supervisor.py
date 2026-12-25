@@ -13,8 +13,8 @@ Q_TABLE_PATH = Path("app/rl/q_table.json")
 RL_ACTION_TO_NODE = {
     0: "intake",
     1: "risk",
-    2: "knowledge",   # Truy xuất Neo4j chế độ hẹp (narrow)
-    3: "knowledge",   # Truy xuất Neo4j chế độ mở rộng (broad)
+    2: "knowledge",   # Truy xuất Neo4j chế độ hẹp
+    3: "knowledge",   # Truy xuất Neo4j chế độ mở rộng
     4: "advisor",
     5: "end",
 }
@@ -70,6 +70,10 @@ def _decide_next_node(state: AgentState) -> tuple[str, str]:
         return "end", "awaiting_user_input"
     if "DANH_GIA_NGUY_CO" in themes and not state.get("patient_complete"):
         return "end", "missing_required_fields"
+    if state.get("final_answer") and not state.get("advice_draft"):
+        return "end", "intake_answer"
+    if "DANH_GIA_NGUY_CO" in themes and not state.get("risk"):
+        return "risk", "risk_assessment_required"
 
     # 4. Nếu Advisor vừa sinh bản nháp mới và chưa qua Critic -> bắt buộc gửi Critic kiểm duyệt
     if state.get("advice_draft") and state.get("critique") is None:
@@ -77,14 +81,47 @@ def _decide_next_node(state: AgentState) -> tuple[str, str]:
 
     # 5. Nếu Critic từ chối nhưng đã đạt giới hạn 2 vòng sửa -> dừng để tránh lặp vô hạn
     critique = state.get("critique")
-    if critique is not None and not critique.get("passed") and state.get("revision_rounds", 0) >= 2:
-        raise RuntimeError("Critic rejected the answer after the maximum revision rounds.")
+    if critique is not None:
+        if not critique.get("passed") and state.get("revision_rounds", 0) >= 2:
+            raise RuntimeError("Critic rejected the answer after the maximum revision rounds.")
+        if critique.get("passed"):
+            return "end", "answer_approved"
+        if not state.get("evidence") and any(
+            theme in themes for theme in ("BUA_AN", "VAN_DONG", "THAM_KHAM")
+        ):
+            return "advisor", "critic_rejected_without_evidence"
+
+    non_risk_topic = any(
+        theme in themes for theme in ("BUA_AN", "VAN_DONG", "THAM_KHAM")
+    )
+    if non_risk_topic and not state.get("evidence"):
+        if state.get("retrieval_rounds", 0) == 0:
+            return "knowledge", "non_risk_topic"
+        if not state.get("advice_draft"):
+            return "advisor", "non_risk_topic_without_evidence"
 
     # 6. Tra bảng Q-Table (RL Policy) để chọn hành động tối ưu
     state_key = _encode_state_for_rl(state)
     q_table = _load_q_table()
     if state_key not in q_table:
-        raise KeyError(f"Q-table has no action for state {state_key}.")
+        rounds = state.get("retrieval_rounds", 0)
+        if state.get("needs_more_evidence") and rounds < 2:
+            fallback_node = "knowledge"
+        elif not state.get("evidence") and rounds < 2 and (
+            "DANH_GIA_NGUY_CO" in themes or non_risk_topic
+        ):
+            fallback_node = "knowledge"
+        elif state.get("advice_draft"):
+            critique = state.get("critique")
+            fallback_node = (
+                "critic" if critique is None
+                else "advisor" if not critique.get("passed")
+                else "end"
+            )
+        else:
+            fallback_node = "advisor"
+        return fallback_node, f"q_table_missing_fallback(state={state_key}, route={fallback_node})"
+
     q_values = q_table[state_key]
     if len(q_values) != len(RL_ACTION_TO_NODE):
         raise ValueError(f"Q-table state {state_key} has an invalid action count.")

@@ -42,6 +42,7 @@ def critic_node(state: AgentState) -> Dict[str, Any]:
             "has_priority_error": not passed,
             "errors": errors,
         },
+        "theme": [] if passed else state.get("theme", []),
         "trace": ["critic"],
         "steps": [
             {

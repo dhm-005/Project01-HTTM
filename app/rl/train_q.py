@@ -8,11 +8,8 @@ from app.rl.sim_env import ACTIONS, DiabetesClinicalSimEnv, SimState
 
 
 def train_q_learning(
-    episodes: int = 8000,
-    alpha: float = 0.15,
-    gamma: float = 0.95,
-    eps_start: float = 1.0,
-    eps_end: float = 0.05,
+    episodes: int = 8000, alpha: float = 0.15, gamma: float = 0.95,
+    eps_start: float = 1.0, eps_end: float = 0.05,
 ) -> Dict[Tuple[int, ...], List[float]]:
     env = DiabetesClinicalSimEnv()
     q_table: Dict[Tuple[int, ...], List[float]] = defaultdict(lambda: [0.0] * len(ACTIONS))

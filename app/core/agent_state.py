@@ -9,7 +9,7 @@ class AgentState(TypedDict, total=False):
 
     # 2. Dữ liệu hồ sơ bệnh nhân & trạng thái bổ sung thông tin (Intake)
     patient: Dict[str, Any]                                    # Dict tối đa 8 chỉ số lâm sàng Pima
-    theme: List[str]                                           # Danh sách chủ đề bệnh nhân đang hỏi (DANH_GIA_NGUY_CO, BUA_AN, VAN_DONG, THAM_KHAM)
+    theme: List[str]                                           # Chủ đề lượt hiện tại; RESET_HO_SO có thể đi kèm chủ đề câu hỏi
     extracted_fields: Dict[str, Any]                           # Các chỉ số mới bóc tách được trong lượt này
     missing_fields: List[str]                                  # Danh sách trường bắt buộc còn thiếu hoặc ngoài ngưỡng
     patient_complete: bool                                     # Cờ báo đã đủ 5 chỉ số bắt buộc (Supervisor dùng để rẽ nhánh)

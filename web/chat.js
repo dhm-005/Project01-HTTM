@@ -94,7 +94,7 @@ function renderActiveSession() {
     activeInterruptFormId = null;
 
     session.messages.forEach(m => {
-        box.appendChild(renderMessageElement(m.text, m.role, m.citations || []));
+        box.appendChild(renderMessageElement(m.text, m.role));
     });
     box.scrollTop = box.scrollHeight;
 
@@ -104,15 +104,15 @@ function renderActiveSession() {
     renderGraphAndEvidence(session.evidence, session.strategy);
 }
 
-function appendMsg(text, role, citations = []) {
+function appendMsg(text, role) {
     const box = document.getElementById('chatBox');
-    const div = renderMessageElement(text, role, citations);
+    const div = renderMessageElement(text, role);
     box.appendChild(div);
     box.scrollTop = box.scrollHeight;
 
     const session = getActiveSession();
     if (session) {
-        session.messages.push({ role, text, citations });
+        session.messages.push({ role, text });
         if (role === 'user' && session.title === 'Cuộc trò chuyện mới') {
             session.title = text.length > 34 ? text.slice(0, 34) + '...' : text;
         }
@@ -202,8 +202,7 @@ async function sendMessage(resumeData = null) {
                         appendMsg('Lỗi hệ thống: máy chủ hoàn tất nhưng không trả lời.', 'bot');
                         continue;
                     }
-                    const citations = st.citations || res.citations || [];
-                    appendMsg(reply, 'bot', citations);
+                    appendMsg(reply, 'bot');
 
                     renderRiskTab(st.risk);
                     renderGraphAndEvidence(
@@ -329,29 +328,10 @@ function submitInlineResume(formId) {
     sendMessage(resumeData);
 }
 
-function renderMessageElement(text, role, citations = []) {
+function renderMessageElement(text, role) {
     const div = document.createElement('div');
     div.className = `msg ${role}`;
     div.textContent = text;
-
-    if (role === 'bot' && Array.isArray(citations) && citations.length > 0) {
-        const refBox = document.createElement('div');
-        refBox.className = 'msg-citations';
-        refBox.innerHTML = '<div class="citation-title">Nguồn trích dẫn:</div>';
-
-        citations.forEach(c => {
-            if (!c.url) return;
-            const a = document.createElement('a');
-            a.href = c.url;
-            a.target = '_blank';
-            a.rel = 'noopener noreferrer';
-            a.className = 'source-link';
-            a.textContent = `• ${c.nguon || 'Tài liệu'}: ${c.tieu_de || c.url}`;
-            refBox.appendChild(a);
-        });
-
-        div.appendChild(refBox);
-    }
     return div;
 }
 
