@@ -13,8 +13,8 @@ Q_TABLE_PATH = Path("app/rl/q_table.json")
 RL_ACTION_TO_NODE = {
     0: "intake",
     1: "risk",
-    2: "knowledge",   # Truy xuất Neo4j chế độ hẹp (narrow)
-    3: "knowledge",   # Truy xuất Neo4j chế độ mở rộng (broad)
+    2: "knowledge",   # Truy xuất Neo4j chế độ hẹp
+    3: "knowledge",   # Truy xuất Neo4j chế độ mở rộng
     4: "advisor",
     5: "end",
 }
